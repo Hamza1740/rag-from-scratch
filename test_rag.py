@@ -24,3 +24,15 @@ def test_bm25_rare_exact_term_wins():
 def test_rrf_prefers_agreement():
     # chunk 1 is 2nd in dense but 1st in keyword, so it beats dense-only favourite 0
     assert rrf([[0, 1, 2], [1]])[0] == 1
+
+
+from rag import quote_is_verbatim
+
+
+def test_quote_check():
+    ctx = "[1] (source: a.md)\nOverlap repeats the last few words of one chunk."
+    assert quote_is_verbatim('Quote: [1] "overlap repeats the last  few words"\nAnswer: x [1]', ctx)
+    assert not quote_is_verbatim('Quote: [1] "overlap keeps related text together"\nAnswer: x', ctx)
+    assert not quote_is_verbatim("[1]", ctx)  # the bare-citation failure seen with llama3.2:3b
+    assert quote_is_verbatim('Quote: [1] "<Overlap repeats the last few words of one chunk.>"', ctx)
+    assert quote_is_verbatim('Quote: [1] "It matches "car" here"', '[1] It matches "car" here.')

@@ -2,7 +2,7 @@
 
 Usage:
   python rag.py index docs/          # build index.npz from .md/.txt files
-  python rag.py ask "your question"  # retrieve top-k chunks, answer with a local Ollama model
+  python rag.py ask "your question"  # retrieve top-k chunks (RAG_K, default 3), answer with Ollama (RAG_MODEL)
   python rag.py eval [k]             # recall@k on eval.json, dense vs hybrid (dense + BM25 via RRF)
 """
 import json
@@ -98,24 +98,47 @@ def retrieve(question, k=3, mode="hybrid"):
     return [(str(idx["sources"][i]), str(idx["chunks"][i]), float(cosine[i])) for i in top]
 
 
+SYSTEM_PROMPT = """You answer questions using only the numbered context.
+Reply in exactly this format, on two lines:
+Quote: [n] "the sentence from the context that answers the question, copied word for word"
+Answer: one or two sentences in your own words, citing [n]
+Example:
+Quote: [2] "The library opens at 9 am on weekdays and 11 am on weekends."
+Answer: On a Saturday the library opens at 11 am [2].
+If no sentence in the context answers the question, reply with only: I don't know."""
+
+
+def quote_is_verbatim(reply, context):
+    """Cheap faithfulness check: the quoted evidence must appear word for word in the retrieved chunks."""
+    m = re.search(r"Quote:\s*\[\d+\]\s*(.+)", reply)
+    if not m:
+        return False
+    quote = m.group(1).strip().strip("\"'<>“”").strip()  # small models wrap quotes in stray brackets
+    norm = lambda s: " ".join(s.split()).lower()
+    return bool(quote) and norm(quote) in norm(context)
+
+
 def answer(question, k=3):
     hits = retrieve(question, k)
     context = "\n\n".join(f"[{n}] (source: {src})\n{text}" for n, (src, text, _) in enumerate(hits, 1))
     body = {
         "model": LLM_MODEL,
         "stream": False,
+        "options": {"temperature": 0},  # same question, same answer; less drift from the context
         "messages": [
-            {"role": "system", "content": "Answer only from the numbered context. Cite sources inline like [1]. "
-                                          "If the context does not contain the answer, say you don't know."},
+            {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": f"Context:\n{context}\n\nQuestion: {question}"},
         ],
     }
     req = urllib.request.Request(OLLAMA_URL, json.dumps(body).encode(), {"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=300) as resp:
-            return json.load(resp)["message"]["content"], hits
+            reply = json.load(resp)["message"]["content"].strip()
     except urllib.error.URLError as e:
         sys.exit(f"Ollama not reachable at {OLLAMA_URL} ({e}). Start it and run: ollama pull {LLM_MODEL}")
+    if not reply.lower().startswith("i don't know") and not quote_is_verbatim(reply, context):
+        reply += "\n\n(warning: the quoted evidence was not found word for word in the retrieved chunks)"
+    return reply, hits
 
 
 def evaluate(path="eval.json", k=3, mode="hybrid"):
@@ -130,7 +153,7 @@ if __name__ == "__main__":
     if cmd == "index":
         build_index(rest[0] if rest else "docs")
     elif cmd == "ask":
-        text, hits = answer(" ".join(rest))
+        text, hits = answer(" ".join(rest), k=int(os.environ.get("RAG_K", 3)))
         print(text, "\n\nSources:")
         for n, (src, _, score) in enumerate(hits, 1):
             print(f"  [{n}] {src} (cosine {score:.3f})")

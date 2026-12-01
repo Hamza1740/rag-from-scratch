@@ -7,7 +7,7 @@ A minimal retrieval-augmented generation (RAG) pipeline in about 100 lines of Py
 1. **Chunk:** split `.md`/`.txt` files into 120-word chunks with a 20-word overlap.
 2. **Embed:** encode chunks with `BAAI/bge-small-en-v1.5` (CPU, ONNX) and normalize the vectors.
 3. **Retrieve (hybrid):** rank chunks two ways, by cosine similarity (a numpy dot product) and by BM25 keyword score (written from scratch), then merge the two rankings with Reciprocal Rank Fusion and take the top k. Dense search matches meaning; BM25 catches exact tokens such as error codes that embeddings blur.
-4. **Generate:** send the numbered chunks to a local LLM, which must cite them like `[1]` or say it doesn't know.
+4. **Generate:** send the numbered chunks to a local LLM at temperature 0. It must first quote the supporting sentence word for word, then answer citing `[n]`, or reply "I don't know". The code checks that the quote really appears in the retrieved chunks and prints a warning when it doesn't (a cheap faithfulness check).
 5. **Evaluate:** `eval.json` labels questions with the file that answers them, and `rag.py eval [k]` reports recall@k for dense-only and hybrid side by side.
 
 ## Setup
@@ -24,7 +24,7 @@ ollama pull llama3.2:3b   # any Ollama model works; set RAG_MODEL to choose
 .venv/bin/python rag.py index docs/            # build index.npz
 .venv/bin/python rag.py eval 1                 # recall@1, dense vs hybrid
 .venv/bin/python rag.py ask "Why overlap chunks?"
-RAG_MODEL=qwen2.5:7b .venv/bin/python rag.py ask "..."
+RAG_MODEL=qwen2.5:7b RAG_K=5 .venv/bin/python rag.py ask "..."
 .venv/bin/python -m pytest -q
 ```
 
