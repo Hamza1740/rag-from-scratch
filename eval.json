@@ -46,5 +46,13 @@
   {
     "question": "What is ERR_4019?",
     "source": "docs/errors-auth.md"
+  },
+  {
+    "question": "What is the capital of France?",
+    "source": null
+  },
+  {
+    "question": "Who won the 2018 football World Cup?",
+    "source": null
   }
 ]

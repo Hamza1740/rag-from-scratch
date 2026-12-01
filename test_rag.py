@@ -36,3 +36,21 @@ def test_quote_check():
     assert not quote_is_verbatim("[1]", ctx)  # the bare-citation failure seen with llama3.2:3b
     assert quote_is_verbatim('Quote: [1] "<Overlap repeats the last few words of one chunk.>"', ctx)
     assert quote_is_verbatim('Quote: [1] "It matches "car" here"', '[1] It matches "car" here.')
+
+
+from rag import answer_text
+
+
+def test_answer_text_strips_quote_and_warning():
+    reply = 'Quote: [1] "x"\nAnswer: it times out [1].\n\n(warning: the quoted evidence was not found)'
+    assert answer_text(reply) == "it times out [1]."
+    assert answer_text("I don't know.") == "I don't know."
+
+
+from rag import judge
+
+
+def test_judge_rule_needs_no_model():
+    for reply in ["[1]", "I don't know.", "Answer: [2]."]:
+        v = judge("q", "ctx", reply)
+        assert v["supported"] is True and v["answers_question"] is False

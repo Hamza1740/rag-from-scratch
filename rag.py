@@ -4,6 +4,8 @@ Usage:
   python rag.py index docs/          # build index.npz from .md/.txt files
   python rag.py ask "your question"  # retrieve top-k chunks (RAG_K, default 3), answer with Ollama (RAG_MODEL)
   python rag.py eval [k]             # recall@k on eval.json, dense vs hybrid (dense + BM25 via RRF)
+  python rag.py check-judge          # judge agreement with hand labels in judge_labels.json
+  python rag.py judge                # answer every eval.json question and grade it with an LLM judge
 """
 import json
 import os
@@ -20,6 +22,9 @@ INDEX = Path("index.npz")
 EMBED_MODEL = "BAAI/bge-small-en-v1.5"  # small local ONNX model, runs on CPU
 CHUNK_WORDS, OVERLAP = 120, 20
 LLM_MODEL = os.environ.get("RAG_MODEL", "llama3.2:3b")  # small enough for CPU-only, 12 GB RAM
+# judge must be stronger than the model it grades: on judge_labels.json llama3.2:3b agreed 4/10 on answers_question,
+# qwen2.5:7b 8/10
+JUDGE_MODEL = os.environ.get("RAG_JUDGE_MODEL", "qwen2.5:7b")
 OLLAMA_URL = "http://localhost:11434/api/chat"
 
 
@@ -118,31 +123,107 @@ def quote_is_verbatim(reply, context):
     return bool(quote) and norm(quote) in norm(context)
 
 
-def answer(question, k=3):
-    hits = retrieve(question, k)
-    context = "\n\n".join(f"[{n}] (source: {src})\n{text}" for n, (src, text, _) in enumerate(hits, 1))
+def chat(model, system, user, fmt=None):
     body = {
-        "model": LLM_MODEL,
+        "model": model,
         "stream": False,
-        "options": {"temperature": 0},  # same question, same answer; less drift from the context
-        "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": f"Context:\n{context}\n\nQuestion: {question}"},
-        ],
+        "options": {"temperature": 0},  # same input, same output; less drift from the context
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
     }
+    if fmt:
+        body["format"] = fmt  # Ollama constrains the output to this JSON schema
     req = urllib.request.Request(OLLAMA_URL, json.dumps(body).encode(), {"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=300) as resp:
-            reply = json.load(resp)["message"]["content"].strip()
+            return json.load(resp)["message"]["content"].strip()
     except urllib.error.URLError as e:
-        sys.exit(f"Ollama not reachable at {OLLAMA_URL} ({e}). Start it and run: ollama pull {LLM_MODEL}")
+        sys.exit(f"Ollama not reachable at {OLLAMA_URL} ({e}). Start it and run: ollama pull {model}")
+
+
+def format_context(hits):
+    return "\n\n".join(f"[{n}] (source: {src})\n{text}" for n, (src, text, _) in enumerate(hits, 1))
+
+
+def answer(question, k=3):
+    hits = retrieve(question, k)
+    context = format_context(hits)
+    reply = chat(LLM_MODEL, SYSTEM_PROMPT, f"Context:\n{context}\n\nQuestion: {question}")
     if not reply.lower().startswith("i don't know") and not quote_is_verbatim(reply, context):
         reply += "\n\n(warning: the quoted evidence was not found word for word in the retrieved chunks)"
     return reply, hits
 
 
-def evaluate(path="eval.json", k=3, mode="hybrid"):
+JUDGE_PROMPT = """You grade one answer from a question-answering system. Judge only against the context given.
+Fields:
+- reason: one or two sentences of reasoning, written before the verdicts.
+- supported: true if every claim in the answer is stated in the context. A claim the context attributes to something
+  else is not supported. An answer that makes no claims, such as "I don't know" or a bare citation, is supported.
+- answers_question: true if the answer attempts a direct answer to the question, even a wrong one (correctness is
+  judged by "supported", not here). false for "I don't know", a bare citation, or an answer about a different topic."""
+
+JUDGE_SCHEMA = {  # reason comes first so the model reasons before committing to verdicts
+    "type": "object",
+    "properties": {"reason": {"type": "string"}, "supported": {"type": "boolean"},
+                   "answers_question": {"type": "boolean"}},
+    "required": ["reason", "supported", "answers_question"],
+}
+
+
+def answer_text(reply):
+    """The part to grade: the Answer line if present, without the quote or our warning."""
+    reply = reply.split("\n\n(warning:")[0]
+    m = re.search(r"Answer:\s*(.+)", reply, re.S)
+    return (m.group(1) if m else reply).strip()
+
+
+def judge(question, context, reply):
+    text = answer_text(reply)
+    # decide in code what code can decide: an abstention or a bare citation makes no claims and answers nothing
+    if text.lower().startswith("i don't know") or not re.sub(r"\[\d+\]", "", text).strip(" .\n"):
+        return {"reason": "rule: no claims", "supported": True, "answers_question": False}
+    raw = chat(JUDGE_MODEL, JUDGE_PROMPT, f"Context:\n{context}\n\nQuestion: {question}\n\nAnswer to grade:\n{text}",
+               JUDGE_SCHEMA)
+    return json.loads(raw)
+
+
+def check_judge(path="judge_labels.json"):
+    """Test the tester: compare judge verdicts with hand labels before trusting its scores."""
+    labels = json.loads(Path(path).read_text())
+    agree = {"supported": 0, "answers_question": 0}
+    for c in labels:
+        v = judge(c["question"], format_context(retrieve(c["question"])), c["answer"])
+        for f in agree:
+            ok = v[f] == c[f]
+            agree[f] += ok
+            if not ok:
+                print(f"  disagree on {f}: {c['answer'][:60]!r} label={c[f]} judge={v[f]} ({v['reason'][:90]})")
+    for f, n in agree.items():
+        print(f"judge agreement on {f}: {n}/{len(labels)} = {n / len(labels):.2f}")
+
+
+def judge_eval(path="eval.json"):
+    """End-to-end answer quality: run the pipeline on every eval question and grade each answer."""
     cases = json.loads(Path(path).read_text())
+    faithful = answered = abstained = answerable = 0
+    for c in cases:
+        reply, hits = answer(c["question"])
+        v = judge(c["question"], format_context(hits), reply)
+        dont_know = answer_text(reply).lower().startswith("i don't know")
+        faithful += v["supported"]
+        if c["source"]:
+            answerable += 1
+            answered += v["answers_question"]
+        else:
+            abstained += dont_know
+        flag = "" if v["supported"] and (v["answers_question"] if c["source"] else dont_know) else "  <-- check"
+        print(f"{c['question'][:48]:48} supported={v['supported']!s:5} answers={v['answers_question']!s:5}{flag}")
+    n, u = len(cases), len(cases) - answerable
+    print(f"\nfaithfulness: {faithful}/{n}   answered (answerable): {answered}/{answerable}   "
+          f"said I don't know (unanswerable): {abstained}/{u}")
+
+
+def evaluate(path="eval.json", k=3, mode="hybrid"):
+    cases = [c for c in json.loads(Path(path).read_text()) if c["source"]]  # unanswerable cases have no source
     hit = sum(any(src == c["source"] for src, _, _ in retrieve(c["question"], k, mode)) for c in cases)
     print(f"{mode:>6} recall@{k}: {hit}/{len(cases)} = {hit / len(cases):.2f}")
     return hit / len(cases)
@@ -161,5 +242,9 @@ if __name__ == "__main__":
         k = int(rest[0]) if rest else 3
         for mode in ("dense", "hybrid"):
             evaluate(k=k, mode=mode)
+    elif cmd == "judge":
+        judge_eval()
+    elif cmd == "check-judge":
+        check_judge()
     else:
         print(__doc__)

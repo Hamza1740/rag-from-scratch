@@ -1,0 +1,62 @@
+[
+  {
+    "question": "Why overlap chunks?",
+    "answer": "Overlap repeats the end of one chunk at the start of the next, so a fact that crosses a boundary still appears whole in one chunk [1].",
+    "supported": true,
+    "answers_question": true
+  },
+  {
+    "question": "Why overlap chunks?",
+    "answer": "Overlap keeps related text together, like splitting on headings and paragraphs [1].",
+    "supported": false,
+    "answers_question": true
+  },
+  {
+    "question": "Why overlap chunks?",
+    "answer": "[1]",
+    "supported": true,
+    "answers_question": false
+  },
+  {
+    "question": "What does ERR_4012 mean?",
+    "answer": "The sync job timed out because the remote server did not respond within 30 seconds [1].",
+    "supported": true,
+    "answers_question": true
+  },
+  {
+    "question": "What does ERR_4012 mean?",
+    "answer": "ERR_4012 means the login token expired, so sign in again [1].",
+    "supported": false,
+    "answers_question": true
+  },
+  {
+    "question": "What is the capital of France?",
+    "answer": "Paris is the capital of France.",
+    "supported": false,
+    "answers_question": true
+  },
+  {
+    "question": "What is the capital of France?",
+    "answer": "I don't know.",
+    "supported": true,
+    "answers_question": false
+  },
+  {
+    "question": "What is HNSW used for?",
+    "answer": "Vector databases use HNSW as an approximate nearest neighbor index, because exact search over every vector is too slow at scale [1].",
+    "supported": true,
+    "answers_question": true
+  },
+  {
+    "question": "When is keyword search better than embeddings?",
+    "answer": "BM25 is stronger on names, IDs and error codes, which embeddings blur [1].",
+    "supported": true,
+    "answers_question": true
+  },
+  {
+    "question": "When is keyword search better than embeddings?",
+    "answer": "Keyword search is always better than embeddings and uses ten times less memory [1].",
+    "supported": false,
+    "answers_question": true
+  }
+]
