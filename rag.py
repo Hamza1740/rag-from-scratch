@@ -3,10 +3,11 @@
 Usage:
   python rag.py index docs/          # build index.npz from .md/.txt files
   python rag.py ask "your question"  # retrieve top-k chunks, answer with a local Ollama model
-  python rag.py eval                 # retrieval recall@k on eval.json (no API key needed)
+  python rag.py eval [k]             # recall@k on eval.json, dense vs hybrid (dense + BM25 via RRF)
 """
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -49,11 +50,52 @@ def build_index(folder):
     print(f"indexed {len(chunks)} chunks from {len(set(sources))} files")
 
 
-def retrieve(question, k=3):
+# in a small corpus IDF can't tell filler from signal ("does" may appear in one chunk, like an error code)
+STOPWORDS = set("a an and are as at be by do does for from how i in is it of on or that the this to what when "
+                "where which who why with you your can my me mean means".split())
+
+
+def tokenize(text):
+    return [t for t in re.findall(r"\w+", text.lower()) if t not in STOPWORDS]  # \w keeps ERR_4012 whole
+
+
+def bm25(query, chunks, k1=1.5, b=0.75):
+    # shortcut: re-tokenizes every chunk per query, fine for small corpora; precompute at index time when it grows
+    docs = [tokenize(c) for c in chunks]
+    n, avg_len = len(docs), sum(map(len, docs)) / len(docs)
+    scores = np.zeros(n)
+    for term in set(tokenize(query)):
+        df = sum(term in d for d in docs)
+        if not df:
+            continue
+        idf = np.log(1 + (n - df + 0.5) / (df + 0.5))  # rare terms weigh more
+        for i, d in enumerate(docs):
+            tf = d.count(term)
+            # k1 caps the gain from repeating a term; b discounts long chunks
+            scores[i] += idf * tf * (k1 + 1) / (tf + k1 * (1 - b + b * len(d) / avg_len))
+    return scores
+
+
+def rrf(rankings, k=60):
+    """Reciprocal Rank Fusion: merge ranked lists by position, since their raw scores aren't comparable."""
+    fused = {}
+    for ranking in rankings:
+        for rank, i in enumerate(ranking, 1):
+            fused[i] = fused.get(i, 0) + 1 / (k + rank)
+    return sorted(fused, key=fused.get, reverse=True)
+
+
+def retrieve(question, k=3, mode="hybrid"):
     idx = np.load(INDEX)
-    scores = idx["vectors"] @ embed([question], query=True)[0]
-    top = np.argsort(-scores)[:k]
-    return [(str(idx["sources"][i]), str(idx["chunks"][i]), float(scores[i])) for i in top]
+    cosine = idx["vectors"] @ embed([question], query=True)[0]
+    dense = np.argsort(-cosine)
+    if mode == "dense":
+        top = dense[:k]
+    else:
+        kw = bm25(question, idx["chunks"])
+        keyword = [i for i in np.argsort(-kw) if kw[i] > 0]  # chunks sharing no query word get no keyword vote
+        top = rrf([dense, keyword])[:k]
+    return [(str(idx["sources"][i]), str(idx["chunks"][i]), float(cosine[i])) for i in top]
 
 
 def answer(question, k=3):
@@ -76,10 +118,10 @@ def answer(question, k=3):
         sys.exit(f"Ollama not reachable at {OLLAMA_URL} ({e}). Start it and run: ollama pull {LLM_MODEL}")
 
 
-def evaluate(path="eval.json", k=3):
+def evaluate(path="eval.json", k=3, mode="hybrid"):
     cases = json.loads(Path(path).read_text())
-    hit = sum(any(src == c["source"] for src, _, _ in retrieve(c["question"], k)) for c in cases)
-    print(f"recall@{k}: {hit}/{len(cases)} = {hit / len(cases):.2f}")
+    hit = sum(any(src == c["source"] for src, _, _ in retrieve(c["question"], k, mode)) for c in cases)
+    print(f"{mode:>6} recall@{k}: {hit}/{len(cases)} = {hit / len(cases):.2f}")
     return hit / len(cases)
 
 
@@ -93,6 +135,8 @@ if __name__ == "__main__":
         for n, (src, _, score) in enumerate(hits, 1):
             print(f"  [{n}] {src} (cosine {score:.3f})")
     elif cmd == "eval":
-        evaluate()
+        k = int(rest[0]) if rest else 3
+        for mode in ("dense", "hybrid"):
+            evaluate(k=k, mode=mode)
     else:
         print(__doc__)

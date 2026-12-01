@@ -1,8 +1,50 @@
 [
-  {"question": "Why add overlap between chunks?", "source": "docs/chunking.md"},
-  {"question": "How does reciprocal rank fusion merge results?", "source": "docs/retrieval.md"},
-  {"question": "When is keyword search better than embeddings?", "source": "docs/retrieval.md"},
-  {"question": "What does recall at k measure?", "source": "docs/evaluation.md"},
-  {"question": "What is HNSW used for?", "source": "docs/retrieval.md"},
-  {"question": "How do I check if the answer is faithful to the context?", "source": "docs/evaluation.md"}
+  {
+    "question": "Why add overlap between chunks?",
+    "source": "docs/chunking.md"
+  },
+  {
+    "question": "How does reciprocal rank fusion merge results?",
+    "source": "docs/retrieval.md"
+  },
+  {
+    "question": "When is keyword search better than embeddings?",
+    "source": "docs/retrieval.md"
+  },
+  {
+    "question": "What does recall at k measure?",
+    "source": "docs/evaluation.md"
+  },
+  {
+    "question": "What is HNSW used for?",
+    "source": "docs/retrieval.md"
+  },
+  {
+    "question": "How do I check if the answer is faithful to the context?",
+    "source": "docs/evaluation.md"
+  },
+  {
+    "question": "What does ERR_4012 mean?",
+    "source": "docs/errors-sync.md"
+  },
+  {
+    "question": "What does ERR_4013 mean?",
+    "source": "docs/errors-auth.md"
+  },
+  {
+    "question": "How do I fix ERR_4018?",
+    "source": "docs/errors-sync.md"
+  },
+  {
+    "question": "How do I fix ERR_4016?",
+    "source": "docs/errors-auth.md"
+  },
+  {
+    "question": "What is ERR_4015?",
+    "source": "docs/errors-sync.md"
+  },
+  {
+    "question": "What is ERR_4019?",
+    "source": "docs/errors-auth.md"
+  }
 ]
