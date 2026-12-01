@@ -1,0 +1,8 @@
+[
+  {"question": "Why add overlap between chunks?", "source": "docs/chunking.md"},
+  {"question": "How does reciprocal rank fusion merge results?", "source": "docs/retrieval.md"},
+  {"question": "When is keyword search better than embeddings?", "source": "docs/retrieval.md"},
+  {"question": "What does recall at k measure?", "source": "docs/evaluation.md"},
+  {"question": "What is HNSW used for?", "source": "docs/retrieval.md"},
+  {"question": "How do I check if the answer is faithful to the context?", "source": "docs/evaluation.md"}
+]
